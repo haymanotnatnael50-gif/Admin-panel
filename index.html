@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="am">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>አድሚን — ደረሰኞችና ቦት</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:560px;padding:14px;background:#0b1210;color:#f1f5f3;font-family:system-ui,sans-serif}
+button,input{font:inherit;border-radius:10px;border:1px solid #2b3a35;background:#16211e;color:inherit;padding:10px;min-height:44px}
+button{cursor:pointer;font-weight:700}button:disabled{opacity:.5}
+textarea{width:100%;font:inherit;border-radius:10px;border:1px solid #2b3a35;background:#16211e;color:inherit;padding:10px;margin-bottom:8px}
+.row{display:flex;gap:8px;margin-bottom:10px}.row>*{flex:1}
+.tabs{position:sticky;top:0;background:#0b1210;padding:8px 0}
+.tabs button{font-size:13px;padding:6px}.tabs .on{background:#eab308;color:#111}
+.card{background:#121c19;border:1px solid #2b3a35;border-radius:14px;padding:12px;margin-bottom:10px;font-size:14px;line-height:1.7;overflow-wrap:anywhere}
+.card .row{margin:10px 0 0}
+.ok{background:#10b981;color:#052e16}.no{background:#ef4444;color:#fff}
+a{color:#eab308}.muted{color:#94a3a0;text-align:center}
+#msg{min-height:22px;color:#eab308;text-align:center;margin:6px 0}
+#box{display:none;position:fixed;inset:0;background:#000d;align-items:center;justify-content:center;padding:14px}
+#box img{max-width:100%;max-height:100%}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h2>🔐 አድሚን</h2>
+<div id="login" class="row">
+  <input id="pin" type="password" inputmode="numeric" placeholder="አድሚን PIN" autocomplete="off">
+  <button id="enter" class="ok">ግባ</button>
+</div>
+<div id="msg"></div>
+<div id="panel" hidden>
+  <div class="row"><button id="reload">🔄 አድስ</button><button id="lock">🔒 ቆልፍ</button></div>
+  <div class="row"><button id="vOrders" class="ok">🧾 ደረሰኞች</button><button id="vBot">🤖 ቦት</button></div>
+  <div id="orders">
+  <div class="row tabs">
+    <button data-s="pending"></button><button data-s="rejected"></button><button data-s="approved"></button>
+  </div>
+  <div id="list"></div>
+  </div>
+  <div id="bot" hidden>
+    <div class="card" id="stats"></div>
+    <textarea id="text" maxlength="4000" rows="6" placeholder="ለቦቱ ተጠቃሚዎች የሚላከው መልእክት..."></textarea>
+    <div class="row"><button id="send" class="ok">📢 ለሁሉም ላክ</button></div>
+    <p id="progress" class="muted"></p>
+  </div>
+</div>
+<div id="box"><img id="receipt" alt="ደረሰኝ"></div>
+<script>
+const URL_ = 'https://ounzhhtggttoymlfytmy.supabase.co';
+const KEY = 'sb_publishable_NzccpOGXc7Qnh5WU2FG73A_qG3_95pz';
+const NAMES = { pending: 'በመጠባበቅ ላይ', rejected: 'ውድቅ የተደረገ', approved: 'የጸደቀ' };
+const ERR = { bad_pin: 'የተሳሳተ PIN', locked: 'ብዙ ሙከራ ተደርጓል፤ ከ15 ደቂቃ በኋላ ይሞክሩ', no_order: 'ጥያቄው አልተገኘም' };
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+let pin = '', orders = [], lots = {}, tab = 'pending', busy = false;
+
+async function api(path, body) {
+  const res = await fetch(URL_ + '/rest/v1/' + path, {
+    method: body ? 'POST' : 'GET',
+    headers: { apikey: KEY, 'Content-Type': 'application/json' },
+    body: body && JSON.stringify(body)
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json();
+}
+
+async function load() {
+  const r = await api('rpc/admin_list_orders', { p_pin: pin });
+  if (!r.ok) throw new Error(ERR[r.error] || 'ስህተት ተፈጥሯል');
+  orders = r.orders;
+  const l = await api('lotteries?select=id,name').catch(() => []);
+  l.forEach(x => lots[x.id] = x.name);
+}
+
+async function run(task) {
+  if (busy) return;
+  busy = true;
+  $('msg').textContent = 'በመጫን ላይ...';
+  try { await task(); $('msg').textContent = ''; }
+  catch (e) { $('msg').textContent = e.message.startsWith('HTTP') || e instanceof TypeError ? 'ግንኙነት አልተሳካም፤ እንደገና ይሞክሩ' : e.message; }
+  busy = false;
+  render();
+}
+
+function render() {
+  document.querySelectorAll('[data-s]').forEach(b => {
+    const s = b.dataset.s;
+    b.textContent = `${NAMES[s]} (${orders.filter(o => o.status === s).length})`;
+    b.classList.toggle('on', s === tab);
+  });
+  $('list').innerHTML = orders.filter(o => o.status === tab).map(o => `
+    <div class="card">
+      <b>${esc(lots[o.lottery_id] || o.lottery_id)}</b><br>
+      📅 ${esc(new Date(o.created_at).toLocaleString('am-ET'))}<br>
+      ቁጥሮች: <b>${esc(o.numbers.join(', '))}</b><br>
+      ክፍያ: <b>${Number(o.amount).toLocaleString()} ETB</b><br>
+      ስልክ: <a href="tel:${esc(o.phone)}">${esc(o.phone)}</a><br>
+      መልዕክት: ${esc(o.tx || '-')}
+      <div class="row">
+        <button data-view="${esc(o.id)}">📄 ደረሰኝ</button>
+        ${o.status === 'pending' ? `<button class="ok" data-id="${esc(o.id)}" data-to="approved">✅ አጽድቅ</button>
+        <button class="no" data-id="${esc(o.id)}" data-to="rejected">❌ ውድቅ</button>` : ''}
+      </div>
+    </div>`).join('') || '<p class="muted">ምንም ጥያቄ የለም</p>';
+}
+
+function login() {
+  pin = $('pin').value.trim();
+  if (!pin) return;
+  run(async () => {
+    await load();
+    $('pin').value = '';
+    $('login').hidden = true;
+    $('panel').hidden = false;
+  });
+}
+
+async function bot(body) {
+  const res = await fetch(URL_ + '/functions/v1/telegram?admin', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pin, ...body })
+  });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const r = await res.json();
+  if (!r.ok) throw new Error(ERR[r.error] || 'ስህተት ተፈጥሯል');
+  return r;
+}
+async function stats() {
+  const r = await bot({ action: 'stats' });
+  $('stats').innerHTML = `👥 የቦቱ ተጠቃሚዎች: <b>${Number(r.users)}</b><br>📱 ስልክ ያጋሩ: <b>${Number(r.phones)}</b>`;
+}
+function view(isBot) {
+  $('orders').hidden = isBot;
+  $('bot').hidden = !isBot;
+  $('vBot').classList.toggle('ok', isBot);
+  $('vOrders').classList.toggle('ok', !isBot);
+  if (isBot) run(stats);
+}
+$('vOrders').onclick = () => view(false);
+$('vBot').onclick = () => view(true);
+$('send').onclick = () => {
+  const text = $('text').value.trim();
+  if (!text || busy || !confirm('መልእክቱ ለሁሉም ተጠቃሚ ይላክ?')) return;
+  run(async () => {
+    $('send').disabled = true;
+    let after = 0, sent = 0, failed = 0, r;
+    try {
+      do {
+        r = await bot({ action: 'send', text, after });
+        after = r.after; sent += r.sent; failed += r.failed;
+        $('progress').textContent = `ተልኳል: ${sent} | አልደረሰም: ${failed}`;
+      } while (!r.done);
+      $('text').value = '';
+    } finally { $('send').disabled = false; }
+  });
+};
+
+$('enter').onclick = login;
+$('pin').onkeydown = e => { if (e.key === 'Enter') login(); };
+$('reload').onclick = () => run(async () => { await load(); if (!$('bot').hidden) await stats(); });
+$('lock').onclick = () => location.reload();
+$('box').onclick = () => $('box').style.display = 'none';
+document.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { tab = b.dataset.s; render(); });
+$('list').onclick = e => {
+  const { view, id, to } = e.target.dataset;
+  if (view) {
+    const o = orders.find(x => x.id === view);
+    if (!o.receipt) return $('msg').textContent = 'ደረሰኝ የለም';
+    $('receipt').src = o.receipt;
+    $('box').style.display = 'flex';
+  }
+  if (to && confirm(to === 'approved' ? 'ይጽደቅ?' : 'ውድቅ ይደረግ?')) run(async () => {
+    await load();
+    const o = orders.find(x => x.id === id);
+    if (!o || o.status !== 'pending') throw new Error('ይህ ጥያቄ ቀድሞ ተስተናግዷል');
+    const r = await api('rpc/admin_set_status', { p_pin: pin, p_order_id: id, p_status: to });
+    if (!r.ok) throw new Error(ERR[r.error] || 'ማስተካከል አልተሳካም');
+    o.status = to;
+  });
+};
+</script>
+</body>
+</html>
