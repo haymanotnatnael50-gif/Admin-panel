@@ -10,7 +10,7 @@
 body{margin:0 auto;max-width:560px;padding:14px;background:#0b1210;color:#f1f5f3;font-family:system-ui,sans-serif}
 button,input{font:inherit;border-radius:10px;border:1px solid #2b3a35;background:#16211e;color:inherit;padding:10px;min-height:44px}
 button{cursor:pointer;font-weight:700}button:disabled{opacity:.5}
-textarea{width:100%;font:inherit;border-radius:10px;border:1px solid #2b3a35;background:#16211e;color:inherit;padding:10px;margin-bottom:8px}
+select,textarea{width:100%;font:inherit;border-radius:10px;border:1px solid #2b3a35;background:#16211e;color:inherit;padding:10px;margin-bottom:8px}
 .row{display:flex;gap:8px;margin-bottom:10px}.row>*{flex:1}
 .tabs{position:sticky;top:0;background:#0b1210;padding:8px 0}
 .tabs button{font-size:13px;padding:6px}.tabs .on{background:#eab308;color:#111}
@@ -42,9 +42,21 @@ a{color:#eab308}.muted{color:#94a3a0;text-align:center}
   </div>
   <div id="bot" hidden>
     <div class="card" id="stats"></div>
+    <div class="card">
+      <b>📥 ሰዎች የሚጽፉት የሚደርሳቸው ተቀባዮች</b>
+      <div id="receivers"></div>
+      <div class="row"><input id="username" placeholder="@username" autocomplete="off" autocapitalize="off"><button id="saveReceiver" class="ok">➕ ጨምር</button></div>
+    </div>
     <textarea id="text" maxlength="4000" rows="6" placeholder="ለቦቱ ተጠቃሚዎች የሚላከው መልእክት..."></textarea>
     <div class="row"><button id="send" class="ok">📢 ለሁሉም ላክ</button></div>
     <p id="progress" class="muted"></p>
+    <div class="card">
+      <b>✉️ ለአንድ ሰው ብቻ</b>
+      <select id="who"></select>
+      <textarea id="one" maxlength="4000" rows="4" placeholder="መልእክት..."></textarea>
+      <div class="row"><button id="sendOne" class="ok">ላክ</button></div>
+    </div>
+    <div id="history"></div>
   </div>
 </div>
 <div id="box"><img id="receipt" alt="ደረሰኝ"></div>
@@ -52,7 +64,7 @@ a{color:#eab308}.muted{color:#94a3a0;text-align:center}
 const URL_ = 'https://ounzhhtggttoymlfytmy.supabase.co';
 const KEY = 'sb_publishable_NzccpOGXc7Qnh5WU2FG73A_qG3_95pz';
 const NAMES = { pending: 'በመጠባበቅ ላይ', rejected: 'ውድቅ የተደረገ', approved: 'የጸደቀ' };
-const ERR = { bad_pin: 'የተሳሳተ PIN', locked: 'ብዙ ሙከራ ተደርጓል፤ ከ15 ደቂቃ በኋላ ይሞክሩ', no_order: 'ጥያቄው አልተገኘም' };
+const ERR = { bad_pin: 'የተሳሳተ PIN', locked: 'ብዙ ሙከራ ተደርጓል፤ ከ15 ደቂቃ በኋላ ይሞክሩ', no_order: 'ጥያቄው አልተገኘም', bad_username: 'ዩዘርኔሙ ትክክል አይደለም', not_started: 'ይህ ዩዘር ቦቱን አልጀመረም፤ በመጀመሪያ ቦቱ ላይ /start ይበል', not_delivered: 'መልእክቱ አልደረሰም (ሰውየው ቦቱን ዘግቶት ሊሆን ይችላል)' };
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 let pin = '', orders = [], lots = {}, tab = 'pending', busy = false;
@@ -104,6 +116,7 @@ function render() {
         ${o.status === 'pending' ? `<button class="ok" data-id="${esc(o.id)}" data-to="approved">✅ አጽድቅ</button>
         <button class="no" data-id="${esc(o.id)}" data-to="rejected">❌ ውድቅ</button>` : ''}
       </div>
+      ${o.status === 'pending' ? '' : `<div class="row"><button class="no" data-del="${esc(o.id)}">🗑️ አጥፋ</button></div>`}
     </div>`).join('') || '<p class="muted">ምንም ጥያቄ የለም</p>';
 }
 
@@ -130,6 +143,13 @@ async function bot(body) {
 async function stats() {
   const r = await bot({ action: 'stats' });
   $('stats').innerHTML = `👥 የቦቱ ተጠቃሚዎች: <b>${Number(r.users)}</b><br>📱 ስልክ ያጋሩ: <b>${Number(r.phones)}</b>`;
+  $('receivers').innerHTML = r.receivers.map(x => `<div class="row"><span>${esc(x.label)}</span><button class="no" data-remove="${Number(x.id)}" style="flex:0 0 auto">አስወግድ</button></div>`).join('') || '<p class="muted">ገና ተቀባይ የለም</p>';
+  const chosen = $('who').value;
+  $('who').innerHTML = '<option value="">— ሰው ምረጥ —</option>' + r.list.map(u => `<option value="${Number(u.id)}">${esc(u.label)}</option>`).join('');
+  $('who').value = chosen;
+  const names = new Map(r.list.map(u => [u.id, u.label]));
+  $('history').innerHTML = r.messages.map(m => `<div class="card"><b>${esc(names.get(m.chat_id) || m.chat_id)}</b><br>${esc(m.text)}<br>
+    <small>${esc(new Date(m.sent_at).toLocaleString('am-ET'))} — ${m.seen_at ? '✅ አይቶታል' : '⏳ ገና አላረጋገጠም'}</small></div>`).join('');
 }
 function view(isBot) {
   $('orders').hidden = isBot;
@@ -157,6 +177,33 @@ $('send').onclick = () => {
   });
 };
 
+$('sendOne').onclick = () => {
+  const chat_id = $('who').value, text = $('one').value.trim();
+  if (!chat_id || !text || busy) return;
+  run(async () => {
+    await bot({ action: 'direct', chat_id, text });
+    $('one').value = '';
+    await stats();
+  });
+};
+
+$('saveReceiver').onclick = () => {
+  const username = $('username').value.trim();
+  if (!username || busy) return;
+  run(async () => {
+    await bot({ action: 'add_receiver', username });
+    $('username').value = '';
+    await stats();
+  });
+};
+$('receivers').onclick = e => {
+  const chat_id = e.target.dataset.remove;
+  if (chat_id && !busy && confirm('ይህ ተቀባይ ይወገድ?')) run(async () => {
+    await bot({ action: 'remove_receiver', chat_id });
+    await stats();
+  });
+};
+
 $('enter').onclick = login;
 $('pin').onkeydown = e => { if (e.key === 'Enter') login(); };
 $('reload').onclick = () => run(async () => { await load(); if (!$('bot').hidden) await stats(); });
@@ -164,7 +211,12 @@ $('lock').onclick = () => location.reload();
 $('box').onclick = () => $('box').style.display = 'none';
 document.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { tab = b.dataset.s; render(); });
 $('list').onclick = e => {
-  const { view, id, to } = e.target.dataset;
+  const { view, id, to, del } = e.target.dataset;
+  if (del && confirm('ይህ መዝገብ ከነደረሰኙ ለዘላለም ይጥፋ? መመለስ አይቻልም።')) run(async () => {
+    const r = await api('rpc/admin_delete_order', { p_pin: pin, p_order_id: del });
+    if (!r.ok) throw new Error(ERR[r.error] || 'ማጥፋት አልተቻለም');
+    orders = orders.filter(o => o.id !== del);
+  });
   if (view) {
     const o = orders.find(x => x.id === view);
     if (!o.receipt) return $('msg').textContent = 'ደረሰኝ የለም';
